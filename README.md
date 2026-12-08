@@ -1,17 +1,26 @@
 # DebugSQL
 
-DebugSQL is a human-in-the-loop NL2SQL debugging system. This repository currently contains the first runnable engineering skeleton: a React frontend, a FastAPI backend, and a PostgreSQL database managed by Docker Compose.
+A chat-driven, approval-gated NL2SQL assistant. You ask a question about a database in plain English; an LLM (GPT-4.1, via an OpenAI-compatible API) proposes SQL; nothing runs until it passes validation and you approve it, and it executes read-only. Every generated, approved and executed query is written to an audit log.
 
-The first milestone is intentionally simple. It proves that the deployment chain works:
+Built as the CP683 graduate project at Wilfrid Laurier University (Aug 2026) by Jie Wang, Dinusha Gunathilaka, Cristian Da Camara and Huiqi Huang.
 
-```text
-Browser -> Frontend -> Backend -> PostgreSQL
-```
+## What it does
+
+- **Approval-gated execution**: SQL validation, a human approval step and read-only execution, so model output is never run unchecked.
+- **Audit trail**: persistent log of generation, approval and execution history, with an admin review view.
+- **Honest evaluation**: first-pass execution accuracy is scored against Spider and BIRD gold-query result sets with every fallback disabled, so only the model's own SQL counts. On 50-case samples: Spider 74% (37/50), BIRD 28% (14/50); most misses were queries that ran but returned the wrong rows.
+- **Multimodal SQL**: an `NL_FILTER` semantic operator (inspired by ThalamusDB) for natural-language predicates over images and titles. Image search over 14,674 Craigslist furniture images uses OpenCLIP retrieval with GPT-4o-mini reranking, evaluated on a leakage-free split. If the model cannot produce valid semantic SQL, the system refuses instead of silently running a query that drops the image filter.
+
+## Stack
+
+React + TypeScript (Vite) frontend, FastAPI backend (uv, Alembic), PostgreSQL 16 system database, SQLite benchmark databases, Docker Compose and nginx for deployment.
+
+For architecture, setup, operation, deployment, troubleshooting and extension, see [the Engineering Handbook](docs/ENGINEERING_HANDBOOK.md).
 
 ## Services
 
-- `frontend`: React + Vite hello-world status page
-- `backend`: FastAPI service with health checks, uv-managed Python dependencies, and Alembic migration scaffolding
+- `frontend`: React + Vite chat, schema and execution UI, served by nginx with an API proxy
+- `backend`: FastAPI service with health checks, uv-managed Python dependencies, and Alembic migrations
 - `postgres`: PostgreSQL 16 system database
 
 PostgreSQL data is persisted in:
@@ -348,7 +357,7 @@ EMAIL_DEV_LOG_CODES=0
 QUERY_PLAN_PROVIDER=openai_compatible
 LLM_API_BASE_URL=https://goapi.gptnb.ai/v1
 LLM_API_KEY=...
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=provider-supported-model
 ```
 
 Use `DEBUGSQL_AUTO_LOGIN=1` only for private local debugging. The server should
@@ -604,7 +613,7 @@ NL2IR_PROVIDER=stub
 QUERY_PLAN_PROVIDER=openai_compatible
 LLM_API_BASE_URL=https://goapi.gptnb.ai/v1
 LLM_API_KEY=...
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=provider-supported-model
 ```
 
 The current runtime is chat-driven. The user selects a BIRD/Spider SQLite
@@ -614,6 +623,10 @@ so GPTNB GoAPI, Alibaba Cloud Model Studio, DeepSeek, or a compatible gateway ca
 by changing environment variables. Gemini remains available as an optional
 provider.
 
+The final report used GPT-4.1 through GoAPI. This is a reported experiment
+configuration rather than a source-code dependency; deployments may select
+another model supported by the configured OpenAI-compatible provider.
+
 Evaluation endpoint:
 
 ```bash
@@ -622,13 +635,20 @@ curl -X POST http://127.0.0.1:8000/evaluation/run \
   -d '{"benchmark":"bird","dbId":"card_games","limit":10}'
 ```
 
-The MVP evaluation computes first-pass execution accuracy, placeholder repair
-metrics (DRR/IRR/EI until controlled edits are supplied), timing, and error type
-distribution for BIRD/Spider subsets.
+Formal relational evaluation disables both Gold SQL exact matching and the
+schema-aware heuristic fallback. On the final 50-question subsets, the system
+achieved 74.0% execution accuracy on Spider (37/50, 4.54 s mean latency) and
+28.0% on BIRD (14/50, 8.79 s mean latency).
+
+The evaluation pipeline also records timing and error categories. DRR and EI
+are supported by the repair-case infrastructure but were not reported in the
+final evaluation because there were not enough controlled repair cases. IRR
+belonged to the earlier editable-IR design and is not applicable to the current
+chat-driven architecture.
 
 ## Next Steps
 
 1. Improve LLM answer quality and result summarization for BIRD/Spider.
-2. Feed controlled edit scenarios into DRR/IRR/EI evaluation.
+2. Collect controlled repair cases before reporting DRR and EI.
 3. Add streaming execution progress and cancellation.
 
